@@ -1,0 +1,1814 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Bizlar uchun ishlagan otam — @sadi.vsn</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <style>
+    /* Sof qora fon, skrollbarsiz to'liq viewport */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      background-color: #000000;
+      overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    /* Markaziy shaffof Play / Replay tugmasi */
+    #overlayBtn {
+      transition: opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    #overlayBtn.is-hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .glass-circle {
+      background: rgba(4, 9, 22, 0.46);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1.5px solid rgba(246, 196, 101, 0.42);
+      box-shadow:
+        0 0 40px rgba(246, 196, 101, 0.24),
+        inset 0 0 18px rgba(250, 235, 208, 0.12);
+      transition:
+        transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+        background-color 0.25s ease,
+        border-color 0.25s ease,
+        box-shadow 0.25s ease;
+    }
+
+    #overlayBtn:hover .glass-circle {
+      transform: scale(1.07);
+      background: rgba(14, 32, 61, 0.62);
+      border-color: rgba(246, 196, 101, 0.78);
+      box-shadow:
+        0 0 54px rgba(246, 196, 101, 0.44),
+        inset 0 0 24px rgba(250, 235, 208, 0.2);
+    }
+
+    #overlayBtn:active .glass-circle {
+      transform: scale(0.95);
+    }
+
+    /* Ko'rinmas audio elementi */
+    #audioTrack {
+      position: fixed;
+      width: 0;
+      height: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="bg-black w-screen h-screen overflow-hidden">
+
+  <!-- To'liq ekranli 9:16 sahna -->
+  <main class="relative w-full h-full flex items-center justify-center bg-black overflow-hidden">
+    <canvas id="mainCanvas" class="block bg-black cursor-pointer" aria-label="Bizlar uchun ishlagan otam 2D siluet animatsiyasi"></canvas>
+
+    <!-- Faqat boshida va yakunida ko'rinuvchi minimal Play / Replay tugmasi -->
+    <button
+      id="overlayBtn"
+      type="button"
+      aria-label="Ijro etish"
+      class="fixed inset-0 z-10 flex items-center justify-center bg-black/15 border-0 outline-none cursor-pointer"
+    >
+      <span class="glass-circle w-[76px] h-[76px] sm:w-[86px] sm:h-[86px] rounded-full flex items-center justify-center">
+        <!-- Play ikonkasi -->
+        <svg id="iconPlay" class="w-8 h-8 sm:w-9 sm:h-9 text-[#f6c465] ml-1 drop-shadow-[0_2px_10px_rgba(246,196,101,0.45)]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z" />
+        </svg>
+        <!-- Replay ikonkasi -->
+        <svg id="iconReplay" class="hidden w-8 h-8 sm:w-9 sm:h-9 text-[#f6c465] drop-shadow-[0_2px_10px_rgba(246,196,101,0.45)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+        </svg>
+      </span>
+    </button>
+  </main>
+
+  <!-- GitHub Pages papkasidan ./audio.mp4 (zaxira ./audio.mp3) yuklovchi ko'rinmas audio -->
+  <audio id="audioTrack" preload="auto" playsinline></audio>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /**
+       * =========================================================================
+       * «Bizlar uchun ishlagan otam» — @sadi.vsn 2D Siluet Animatsiya Dvigateli
+       * Mantiqiy o'lcham: 1080 x 1920 (9:16) | Davomiyligi: 32.57s | 60fps
+       * Sof 2D siluetlar (#050811), yuz ifodasisiz, tabiiy Bezier anatomiyasi
+       * =========================================================================
+       */
+
+      const W = 1080;
+      const H = 1920;
+      const TOTAL_DURATION = 32.57;
+      const CROSSFADE_DUR = 0.6;
+      const SILHOUETTE = '#050811';
+
+      // 6 ta sahna vaqt jadvali
+      const SCENES = [
+        { id: 0, start: 0.0,  end: 4.5   }, // 1-sahna: Tungi mehnat, yog'och quti va sovuq nafas bug'i
+        { id: 1, start: 4.5,  end: 9.5   }, // 2-sahna: Kechki shahar vitrinalari yonida bir lahza to'xtash
+        { id: 2, start: 9.5,  end: 14.5  }, // 3-sahna: Yomg'ir, shamol, og'riqni yengib qaddini tiklash
+        { id: 3, start: 14.5, end: 19.5  }, // 4-sahna: Eshik kesakisidan dars qilayotgan farzandga boqish
+        { id: 4, start: 19.5, end: 24.0  }, // 5-sahna: Bir tizzada o'tirib farzandiga sovg'a uzatish
+        { id: 5, start: 24.0, end: 32.57 }, // 6-sahna: Yulduzli tepalik, oqargan soch nuri va @sadi.vsn yakuni
+      ];
+
+      // O'zbekcha sinxron subtitrlar (pastki xavfsiz hudud: ~80% balandlik, y = 1540px)
+      const SUBTITLES = [
+        {
+          start: 0.2,
+          end: 4.5,
+          lines: [
+            'Ishlab tinmay qora mehnatda,',
+            'hech narsadan qilmadilar kam...',
+          ],
+        },
+        {
+          start: 4.6,
+          end: 9.5,
+          lines: [
+            'Kechib dunyo lazzatlaridan,',
+            'bizlar uchun ishlagan otam...',
+          ],
+        },
+        {
+          start: 9.6,
+          end: 14.5,
+          lines: [
+            'Dardni dard deb bilmagan otam,',
+            'qaddi sira sinmagan odam...',
+          ],
+        },
+        {
+          start: 14.6,
+          end: 19.5,
+          lines: [
+            'Farzandlari iqboli uchun,',
+            'mehnat qilib tinmagan otam...',
+          ],
+        },
+        {
+          start: 19.6,
+          end: 24.0,
+          lines: [
+            'Yangi kiyim olib kiymagan,',
+            'bolam derdi nima qilsa ham...',
+          ],
+        },
+        {
+          start: 24.1,
+          end: 29.2,
+          lines: [
+            'Sochlarini qorasi qolmay,',
+            'bizlar uchun ishlagan otam...',
+          ],
+        },
+      ];
+
+      // DOM elementlari
+      const mainCanvas = document.getElementById('mainCanvas');
+      const mainCtx = mainCanvas.getContext('2d', { alpha: false });
+      const overlayBtn = document.getElementById('overlayBtn');
+      const iconPlay = document.getElementById('iconPlay');
+      const iconReplay = document.getElementById('iconReplay');
+      const audioTrack = document.getElementById('audioTrack');
+
+      // 0.6s silliq cross-dissolve uchun 2 ta ofskrin kanvas
+      const offA = document.createElement('canvas');
+      const ctxA = offA.getContext('2d', { alpha: false });
+      const offB = document.createElement('canvas');
+      const ctxB = offB.getContext('2d', { alpha: false });
+
+      let renderW = W;
+      let renderH = H;
+
+      // Dastur holati
+      const state = {
+        time: 0,
+        isPlaying: false,
+        isEnded: false,
+        audioReady: false,
+        audioActive: false,
+        audioFallbackTried: false,
+        lastTs: 0,
+      };
+
+      // =========================================================================
+      // MATEMATIKA, EASING VA DETERMINISTIK TASODIFIY GENERATOR
+      // =========================================================================
+      function mulberry32(seed) {
+        return function () {
+          let t = (seed += 0x6d2b79f5);
+          t = Math.imul(t ^ (t >>> 15), t | 1);
+          t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function clamp(v, min, max) {
+        return Math.max(min, Math.min(max, v));
+      }
+
+      function lerp(a, b, t) {
+        return a + (b - a) * t;
+      }
+
+      function smoothstep(e0, e1, x) {
+        const t = clamp((x - e0) / (e1 - e0), 0, 1);
+        return t * t * (3 - 2 * t);
+      }
+
+      function easeOutCubic(t) {
+        const u = clamp(t, 0, 1);
+        return 1 - Math.pow(1 - u, 3);
+      }
+
+      function easeInOutCubic(t) {
+        const u = clamp(t, 0, 1);
+        return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+      }
+
+      // =========================================================================
+      // OLDINDAN CHIZILGAN SPRITLAR (HILOL VA PLYONKA DONADORLIGI)
+      // =========================================================================
+      const moonSprite = document.createElement('canvas');
+      moonSprite.width = 280;
+      moonSprite.height = 280;
+      (function buildMoonSprite() {
+        const c = moonSprite.getContext('2d');
+        const cx = 140, cy = 140, r = 76;
+        const grad = c.createRadialGradient(cx + 20, cy - 14, 6, cx, cy, r);
+        grad.addColorStop(0, '#fff9e6');
+        grad.addColorStop(0.58, '#f6c465');
+        grad.addColorStop(1, '#cf8f3a');
+        c.fillStyle = grad;
+        c.beginPath();
+        c.arc(cx, cy, r, 0, Math.PI * 2);
+        c.fill();
+
+        c.globalCompositeOperation = 'destination-out';
+        c.beginPath();
+        c.arc(cx - 27, cy - 22, r * 0.87, 0, Math.PI * 2);
+        c.fill();
+        c.globalCompositeOperation = 'source-over';
+      })();
+
+      const grainCanvas = document.createElement('canvas');
+      grainCanvas.width = 180;
+      grainCanvas.height = 320;
+      (function buildGrain() {
+        const gCtx = grainCanvas.getContext('2d');
+        const img = gCtx.createImageData(grainCanvas.width, grainCanvas.height);
+        const d = img.data;
+        const grng = mulberry32(44219);
+        for (let i = 0; i < d.length; i += 4) {
+          const v = Math.floor(grng() * 255);
+          d[i] = v;
+          d[i + 1] = v;
+          d[i + 2] = v;
+          d[i + 3] = 10;
+        }
+        gCtx.putImageData(img, 0, 0);
+      })();
+
+      // =========================================================================
+      // PROSEDURAL ZARRACHALAR VA ATMOSFERA ELEMENTLARI
+      // =========================================================================
+      const rng = mulberry32(20261201);
+
+      const STARS = Array.from({ length: 150 }, () => ({
+        x: rng() * W,
+        y: 35 + rng() * 1120,
+        r: 0.9 + rng() * 2.3,
+        cross: rng() > 0.86,
+        phase: rng() * Math.PI * 2,
+        speed: 0.9 + rng() * 2.2,
+        warm: rng() > 0.35,
+      }));
+
+      const DUST_PARTICLES = Array.from({ length: 95 }, () => ({
+        x0: rng() * W,
+        y0: rng() * H,
+        r: 1.4 + rng() * 3.8,
+        vx: (rng() - 0.5) * 28,
+        vy: -22 - rng() * 52,
+        sway: 14 + rng() * 32,
+        phase: rng() * Math.PI * 2,
+        alpha: 0.22 + rng() * 0.62,
+      }));
+
+      const BOKEH = Array.from({ length: 30 }, () => ({
+        x: rng() * W,
+        y: 480 + rng() * 820,
+        r: 26 + rng() * 78,
+        warm: rng() > 0.18,
+        alpha: 0.07 + rng() * 0.16,
+        phase: rng() * Math.PI * 2,
+      }));
+
+      const RAINDROPS = Array.from({ length: 155 }, () => ({
+        x: rng() * (W + 440) - 80,
+        y0: rng() * H,
+        len: 44 + rng() * 86,
+        speed: 860 + rng() * 480,
+        w: 1.1 + rng() * 1.8,
+        alpha: 0.16 + rng() * 0.32,
+      }));
+
+      const AUTUMN_LEAVES = Array.from({ length: 40 }, () => ({
+        x0: rng() * (W + 300),
+        y0: 180 + rng() * 1450,
+        size: 8.5 + rng() * 12,
+        vx: -95 - rng() * 115,
+        vy: 28 + rng() * 54,
+        rotSpeed: (rng() - 0.5) * 4.8,
+        phase: rng() * Math.PI * 2,
+        hue: 28 + rng() * 18,
+      }));
+
+      const GRASS_BLADES = Array.from({ length: 74 }, (_, i) => ({
+        x: (i / 73) * (W + 80) - 40,
+        h: 24 + rng() * 62,
+        lean: (rng() - 0.35) * 20,
+        width: 2.0 + rng() * 2.5,
+        phase: rng() * Math.PI * 2,
+      }));
+
+      // =========================================================================
+      // UMUMIY FON, YORUG'LIK VA ZARRACHA FUNKSIYALARI
+      // =========================================================================
+      function drawNightSky(ctx, t, starOpacity = 1.0) {
+        const sky = ctx.createLinearGradient(0, 0, 0, H);
+        sky.addColorStop(0, '#040916');
+        sky.addColorStop(0.45, '#081428');
+        sky.addColorStop(0.84, '#0e203d');
+        sky.addColorStop(1, '#060e1d');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, W, H);
+
+        const haze = ctx.createRadialGradient(W * 0.5, H * 0.56, 60, W * 0.5, H * 0.58, 860);
+        haze.addColorStop(0, 'rgba(28, 62, 108, 0.22)');
+        haze.addColorStop(1, 'rgba(4, 9, 22, 0)');
+        ctx.fillStyle = haze;
+        ctx.fillRect(0, 0, W, H);
+
+        if (starOpacity > 0.01) {
+          for (const s of STARS) {
+            const tw = 0.35 + 0.65 * Math.sin(t * s.speed + s.phase);
+            const a = (0.2 + 0.7 * tw) * starOpacity * (s.y < 1020 ? 1 : 0.42);
+            ctx.fillStyle = s.warm
+              ? `rgba(250, 235, 208, ${a})`
+              : `rgba(196, 220, 255, ${a})`;
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+            ctx.fill();
+
+            if (s.cross && tw > 0.64) {
+              const arm = s.r * 3.4 * tw;
+              ctx.strokeStyle = `rgba(250, 235, 208, ${a * 0.65})`;
+              ctx.lineWidth = 1.1;
+              ctx.beginPath();
+              ctx.moveTo(s.x - arm, s.y);
+              ctx.lineTo(s.x + arm, s.y);
+              ctx.moveTo(s.x, s.y - arm);
+              ctx.lineTo(s.x, s.y + arm);
+              ctx.stroke();
+            }
+          }
+        }
+      }
+
+      function drawCrescentMoon(ctx, x, y, scale, glow = 1.0, alpha = 1.0) {
+        if (alpha <= 0.01) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+
+        const halo = ctx.createRadialGradient(8, 6, 10, 0, 0, 260 * scale);
+        halo.addColorStop(0, `rgba(246, 196, 101, ${0.36 * glow})`);
+        halo.addColorStop(0.45, `rgba(246, 196, 101, ${0.12 * glow})`);
+        halo.addColorStop(1, 'rgba(246, 196, 101, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(0, 0, 260 * scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        const sz = 280 * scale;
+        ctx.drawImage(moonSprite, -sz * 0.5, -sz * 0.5, sz, sz);
+        ctx.restore();
+      }
+
+      function drawVintageStreetlamp(ctx, x, groundY, height, t, glowMul = 1.0) {
+        const topY = groundY - height;
+        const flicker = 0.965 + 0.035 * Math.sin(t * 4.8);
+
+        // Iliq oltin yog'du
+        const halo = ctx.createRadialGradient(x, topY + 28, 12, x, topY + 28, 410 * glowMul);
+        halo.addColorStop(0, `rgba(255, 232, 174, ${0.7 * flicker})`);
+        halo.addColorStop(0.28, `rgba(246, 196, 101, ${0.3 * flicker})`);
+        halo.addColorStop(0.65, `rgba(220, 140, 52, ${0.09 * flicker})`);
+        halo.addColorStop(1, 'rgba(220, 140, 52, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(x, topY + 28, 410 * glowMul, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Pastga tushuvchi hajmli nur konusi
+        const cone = ctx.createLinearGradient(x, topY + 38, x, groundY + 45);
+        cone.addColorStop(0, `rgba(246, 196, 101, ${0.26 * flicker})`);
+        cone.addColorStop(0.68, `rgba(246, 196, 101, ${0.08 * flicker})`);
+        cone.addColorStop(1, 'rgba(246, 196, 101, 0)');
+        ctx.fillStyle = cone;
+        ctx.beginPath();
+        ctx.moveTo(x - 30, topY + 38);
+        ctx.lineTo(x + 30, topY + 38);
+        ctx.lineTo(x + 310, groundY + 45);
+        ctx.lineTo(x - 310, groundY + 45);
+        ctx.closePath();
+        ctx.fill();
+
+        // Ustun va qalpoq silueti
+        ctx.fillStyle = SILHOUETTE;
+        ctx.fillRect(x - 7.5, topY + 54, 15, height - 54);
+        ctx.beginPath();
+        ctx.roundRect(x - 20, groundY - 64, 40, 68, 8);
+        ctx.fill();
+
+        // Fonar boshi
+        ctx.beginPath();
+        ctx.moveTo(x - 34, topY + 6);
+        ctx.lineTo(x, topY - 24);
+        ctx.lineTo(x + 34, topY + 6);
+        ctx.lineTo(x + 25, topY + 56);
+        ctx.lineTo(x - 25, topY + 56);
+        ctx.closePath();
+        ctx.fill();
+
+        // Ichki yorqin shisha
+        ctx.fillStyle = '#fff2c8';
+        ctx.beginPath();
+        ctx.moveTo(x - 20, topY + 12);
+        ctx.lineTo(x + 20, topY + 12);
+        ctx.lineTo(x + 14, topY + 48);
+        ctx.lineTo(x - 14, topY + 48);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      function drawLuminousDust(ctx, t, alphaMul = 1.0, speedMul = 1.0, count = DUST_PARTICLES.length) {
+        if (alphaMul <= 0.01) return;
+        for (let i = 0; i < count; i++) {
+          const p = DUST_PARTICLES[i];
+          const my = ((p.y0 + p.vy * speedMul * t) % (H + 90) + (H + 90)) % (H + 90) - 45;
+          const mx = ((p.x0 + p.vx * 0.45 * t + Math.sin(t * 1.35 + p.phase) * p.sway) % (W + 60) + (W + 60)) % (W + 60) - 30;
+          const tw = 0.4 + 0.6 * Math.sin(t * 2.4 + p.phase);
+          const a = p.alpha * tw * alphaMul;
+
+          const g = ctx.createRadialGradient(mx, my, 0, mx, my, p.r * 3.1);
+          g.addColorStop(0, `rgba(250, 235, 208, ${a})`);
+          g.addColorStop(0.45, `rgba(246, 196, 101, ${a * 0.34})`);
+          g.addColorStop(1, 'rgba(246, 196, 101, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(mx, my, p.r * 3.1, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function drawAutumnLeaves(ctx, t, windX = 1.0, driftUp = false, alphaMul = 0.8) {
+        for (const lf of AUTUMN_LEAVES) {
+          const vx = lf.vx * windX;
+          const vy = driftUp ? -Math.abs(lf.vy) * 0.82 : lf.vy;
+          const lx = ((lf.x0 + vx * t) % (W + 260) + (W + 260)) % (W + 260) - 130;
+          const ly = ((lf.y0 + vy * t + Math.sin(t * 2.2 + lf.phase) * 30) % (H + 160) + (H + 160)) % (H + 160) - 80;
+          const rot = t * lf.rotSpeed + lf.phase;
+
+          ctx.save();
+          ctx.translate(lx, ly);
+          ctx.rotate(rot);
+          ctx.fillStyle = `hsla(${lf.hue}, 86%, 60%, ${alphaMul})`;
+          ctx.beginPath();
+          ctx.moveTo(-lf.size, 0);
+          ctx.quadraticCurveTo(0, -lf.size * 0.65, lf.size, 0);
+          ctx.quadraticCurveTo(0, lf.size * 0.65, -lf.size, 0);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Sovuq kechki havoda ko'tariluvchi nozik nafas bug'i
+      function drawBreathMist(ctx, x, y, t, dir = 1) {
+        const cycle = (t * 0.42) % 1; // ~2.4s nafas sikli
+        if (cycle > 0.72) return;
+        const p = cycle / 0.72;
+        const alpha = Math.sin(p * Math.PI) * 0.24;
+        for (let i = 0; i < 3; i++) {
+          const offset = i * 0.14;
+          const mp = clamp((p - offset) / (1 - offset), 0, 1);
+          if (mp <= 0) continue;
+          const mx = x + dir * (12 + mp * 64 + i * 8);
+          const my = y - mp * 48 - Math.sin(mp * 3 + i) * 6;
+          const mr = 10 + mp * 34;
+          const g = ctx.createRadialGradient(mx, my, 2, mx, my, mr);
+          g.addColorStop(0, `rgba(224, 236, 252, ${alpha * (1 - mp * 0.65)})`);
+          g.addColorStop(1, 'rgba(224, 236, 252, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(mx, my, mr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // =========================================================================
+      // TABIIY ANATOMIK SILUET CHIZUVCHI YORDAMCHI FUNKSIYALAR
+      // (Barcha qahramonlar sof #050811 siluet, yuz chiziqlarisiz, Bezier egri chiziqlar)
+      // =========================================================================
+
+      // Tabiiy profil boshi va bo'yin silueti (yuz ichida hech qanday chiziq yo'q)
+      function drawProfileHead(ctx, hx, hy, scale = 1, tilt = 0, facing = 1, rimColor = null, rimMode = 'front') {
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.scale(facing * scale, scale);
+        ctx.rotate(tilt);
+
+        // Bosh, peshona, burun-iyak tashqi konturi va ensa (sof siluet)
+        ctx.fillStyle = SILHOUETTE;
+        ctx.beginPath();
+        ctx.moveTo(-14, 34); // bo'yin orqasi
+        ctx.bezierCurveTo(-18, 22, -26, 12, -28, -4); // ensa
+        ctx.bezierCurveTo(-30, -24, -18, -38, 2, -38); // bosh tepasi / soch
+        ctx.bezierCurveTo(18, -38, 27, -28, 27, -14); // peshona
+        ctx.bezierCurveTo(28, -8, 32, -2, 31, 3); // yumshoq profil burun chizig'i
+        ctx.bezierCurveTo(29, 7, 27, 13, 25, 19); // lab-iyak tashqi konturi
+        ctx.bezierCurveTo(22, 24, 15, 26, 11, 27); // iyak osti
+        ctx.bezierCurveTo(10, 32, 11, 38, 12, 42); // bo'yin oldi
+        ctx.lineTo(-14, 42);
+        ctx.closePath();
+        ctx.fill();
+
+        // Nozik tashqi yorug'lik konturi (rim-light)
+        if (rimColor) {
+          ctx.strokeStyle = rimColor;
+          ctx.lineWidth = 2.6 / scale;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          if (rimMode === 'crown') {
+            // 6-sahna: oqargan sochlar ramzi — bosh tepasidagi kumush-oltin nur
+            ctx.moveTo(-26, -8);
+            ctx.bezierCurveTo(-28, -26, -16, -38, 3, -38);
+            ctx.bezierCurveTo(18, -38, 26, -28, 27, -14);
+          } else if (rimMode === 'back') {
+            ctx.moveTo(-14, 32);
+            ctx.bezierCurveTo(-18, 22, -26, 12, -28, -4);
+            ctx.bezierCurveTo(-30, -24, -18, -38, 2, -38);
+          } else {
+            ctx.moveTo(-4, -38);
+            ctx.bezierCurveTo(16, -38, 27, -28, 27, -14);
+            ctx.bezierCurveTo(28, -8, 32, -2, 31, 3);
+            ctx.bezierCurveTo(29, 7, 27, 13, 25, 19);
+          }
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Bo'g'imli qo'l/oyoq segmenti (tabiiy qalinlikdan ingichkalashuvchi Bezier shakl)
+      function drawLimb(ctx, x1, y1, x2, y2, w1, w2) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len;
+        const ny = dx / len;
+
+        ctx.fillStyle = SILHOUETTE;
+        ctx.beginPath();
+        ctx.moveTo(x1 + nx * w1 * 0.5, y1 + ny * w1 * 0.5);
+        ctx.lineTo(x2 + nx * w2 * 0.5, y2 + ny * w2 * 0.5);
+        ctx.arc(x2, y2, w2 * 0.5, Math.atan2(ny, nx), Math.atan2(-ny, -nx), false);
+        ctx.lineTo(x1 - nx * w1 * 0.5, y1 - ny * w1 * 0.5);
+        ctx.arc(x1, y1, w1 * 0.5, Math.atan2(-ny, -nx), Math.atan2(ny, nx), false);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Yurish yoki tik turishdagi ota silueti (palto/kurtka, shamol harakati, tabiiy oyoq-qo'llar)
+      function drawFatherStanding(ctx, opts) {
+        const {
+          x,
+          y, // oyoq osti Y
+          scale = 1,
+          facing = 1,
+          lean = 0.06,        // oldinga egilish (rad)
+          headTilt = 0.14,    // bosh egilishi
+          stride = 0,         // -1..1 qadam fazasi
+          coatSway = 0,       // shamolda palto etagi hilpirashi
+          armMode = 'pocket', // 'pocket' | 'crate' | 'backPain' | 'relaxed'
+          rimColor = 'rgba(246, 196, 101, 0.58)',
+          rimMode = 'front',
+          breath = 0,
+        } = opts;
+
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(facing * scale, scale);
+
+        const hipY = -182;
+        const shoulderX = Math.sin(lean) * 165;
+        const shoulderY = hipY - Math.cos(lean) * 168 + breath;
+
+        // Orqa oyoq
+        const backKneeX = -stride * 22 + 6;
+        const backKneeY = -92;
+        const backFootX = -stride * 42 - 4;
+        const backFootY = -6;
+        drawLimb(ctx, -6, hipY, backKneeX, backKneeY, 34, 24);
+        drawLimb(ctx, backKneeX, backKneeY, backFootX, backFootY, 24, 18);
+        // Poyabzal
+        ctx.beginPath();
+        ctx.ellipse(backFootX + 12, backFootY + 2, 22, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Old oyoq
+        const frontKneeX = stride * 26 + 10;
+        const frontKneeY = -92;
+        const frontFootX = stride * 46 + 4;
+        const frontFootY = -6;
+        drawLimb(ctx, 8, hipY, frontKneeX, frontKneeY, 35, 25);
+        drawLimb(ctx, frontKneeX, frontKneeY, frontFootX, frontFootY, 25, 18);
+        ctx.beginPath();
+        ctx.ellipse(frontFootX + 13, frontFootY + 2, 22, 8, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Palto / ish kurtkasi silueti (tabiiy yelka, bel va shamolda hilpiraydigan etak)
+        ctx.fillStyle = SILHOUETTE;
+        ctx.beginPath();
+        ctx.moveTo(shoulderX - 30, shoulderY + 4); // orqa yelka
+        ctx.bezierCurveTo(
+          shoulderX - 44, shoulderY + 62,
+          -44 - coatSway * 0.4, hipY - 22,
+          -48 - coatSway, hipY + 42
+        ); // orqa palto etagi
+        ctx.quadraticCurveTo(0 - coatSway * 0.3, hipY + 52, 38 - coatSway * 0.2, hipY + 38); // pastki qirra
+        ctx.bezierCurveTo(
+          42, hipY - 20,
+          shoulderX + 42, shoulderY + 66,
+          shoulderX + 26, shoulderY + 6
+        ); // old ko'krak chizig'i
+        ctx.quadraticCurveTo(shoulderX, shoulderY - 12, shoulderX - 30, shoulderY + 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Yoqa (collar) nozik konturi
+        ctx.beginPath();
+        ctx.moveTo(shoulderX - 18, shoulderY + 2);
+        ctx.lineTo(shoulderX - 10, shoulderY - 16);
+        ctx.lineTo(shoulderX + 16, shoulderY - 10);
+        ctx.lineTo(shoulderX + 22, shoulderY + 8);
+        ctx.closePath();
+        ctx.fill();
+
+        // Qo'llar va harakat rejimlari
+        if (armMode === 'crate') {
+          // 1-sahna: IKKALA QO'LI BILAN BEL/KO'KRAK DARAJASIDA YOG'OCH QUTI KO'TARISH
+          const crateX = shoulderX + 44;
+          const crateY = shoulderY + 62;
+          const elbowX = shoulderX + 16;
+          const elbowY = shoulderY + 82;
+          const handX = crateX + 26;
+          const handY = crateY + 58;
+
+          // Orqa qo'l
+          drawLimb(ctx, shoulderX + 16, shoulderY + 18, elbowX + 16, elbowY - 4, 24, 20);
+          drawLimb(ctx, elbowX + 16, elbowY - 4, handX + 18, handY - 8, 19, 15);
+
+          // Tartibli, aniq qirrali yog'och ish qutisi (NO oval/blob!)
+          ctx.fillStyle = '#070c17';
+          ctx.beginPath();
+          ctx.roundRect(crateX, crateY, 108, 76, 4);
+          ctx.fill();
+          // Quti taxtalari orasidagi nozik yorug' chiziqlar
+          ctx.strokeStyle = 'rgba(246, 196, 101, 0.42)';
+          ctx.lineWidth = 2.2;
+          ctx.strokeRect(crateX + 1, crateY + 1, 106, 74);
+          ctx.beginPath();
+          ctx.moveTo(crateX, crateY + 25);
+          ctx.lineTo(crateX + 108, crateY + 25);
+          ctx.moveTo(crateX, crateY + 51);
+          ctx.lineTo(crateX + 108, crateY + 51);
+          ctx.stroke();
+
+          // Old qo'l (qutining ostidan va yonidan ushlab turgan)
+          drawLimb(ctx, shoulderX - 4, shoulderY + 18, elbowX, elbowY, 26, 21);
+          drawLimb(ctx, elbowX, elbowY, handX, handY, 20, 15);
+          ctx.fillStyle = SILHOUETTE;
+          ctx.beginPath();
+          ctx.ellipse(handX + 6, handY + 2, 13, 8, -0.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (armMode === 'pocket') {
+          // 2-sahna: Qo'llar palto cho'ntagida
+          const elbowX = shoulderX - 14;
+          const elbowY = shoulderY + 82;
+          const pocketX = 8;
+          const pocketY = hipY - 12;
+          drawLimb(ctx, shoulderX - 4, shoulderY + 18, elbowX, elbowY, 25, 20);
+          drawLimb(ctx, elbowX, elbowY, pocketX, pocketY, 19, 16);
+        } else if (armMode === 'backPain') {
+          // 3-sahna: Bir qo'li og'rigan belida, ikkinchisi pastda
+          const pain = clamp(opts.painAmount || 0, 0, 1);
+          const elbowX = lerp(shoulderX - 8, shoulderX - 38, pain);
+          const elbowY = lerp(shoulderY + 84, shoulderY + 88, pain);
+          const handX = lerp(shoulderX + 6 + stride * 12, shoulderX - 24, pain);
+          const handY = lerp(hipY + 8, hipY - 26, pain);
+          drawLimb(ctx, shoulderX - 4, shoulderY + 18, elbowX, elbowY, 25, 20);
+          drawLimb(ctx, elbowX, elbowY, handX, handY, 19, 14);
+        } else {
+          // 6-sahna: Sokin, orqaga qovushtirilgan yoki erkin tushgan qo'l
+          const elbowX = shoulderX - 18;
+          const elbowY = shoulderY + 84;
+          const handX = shoulderX - 24;
+          const handY = hipY - 16;
+          drawLimb(ctx, shoulderX - 6, shoulderY + 18, elbowX, elbowY, 24, 19);
+          drawLimb(ctx, elbowX, elbowY, handX, handY, 18, 14);
+        }
+
+        // Bosh va bo'yin
+        drawProfileHead(
+          ctx,
+          shoulderX + 8,
+          shoulderY - 38,
+          1.0,
+          headTilt,
+          1,
+          rimColor,
+          rimMode
+        );
+
+        // Yelka va palto tashqi qirrasidagi nozik oltin rim-light
+        if (rimColor) {
+          ctx.strokeStyle = rimColor;
+          ctx.lineWidth = 2.4 / scale;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          if (rimMode === 'back') {
+            ctx.moveTo(shoulderX - 30, shoulderY + 4);
+            ctx.bezierCurveTo(shoulderX - 44, shoulderY + 62, -44 - coatSway * 0.4, hipY - 22, -48 - coatSway, hipY + 42);
+          } else {
+            ctx.moveTo(shoulderX - 10, shoulderY - 10);
+            ctx.quadraticCurveTo(shoulderX + 18, shoulderY - 6, shoulderX + 28, shoulderY + 12);
+            ctx.bezierCurveTo(shoulderX + 40, shoulderY + 58, 40, hipY - 24, 36 - coatSway * 0.2, hipY + 36);
+          }
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Nafis serif matn chizuvchi
+      function drawSerifText(ctx, lines, cx, cy, lineHeight, fontSize, alpha, opts) {
+        if (alpha <= 0.01) return;
+        const {
+          italic = true,
+          weight = '600',
+          color = '#faebd0',
+          glowColor = 'rgba(246, 196, 101, 0.34)',
+          glowBlur = 14,
+        } = opts || {};
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = `${italic ? 'italic ' : ''}${weight} ${fontSize}px Georgia, "Times New Roman", serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+        ctx.shadowBlur = 22;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 4;
+        ctx.fillStyle = color;
+
+        lines.forEach((line, i) => {
+          const y = cy + (i - (lines.length - 1) / 2) * lineHeight;
+          ctx.fillText(line, cx, y);
+        });
+
+        ctx.shadowColor = glowColor;
+        ctx.shadowBlur = glowBlur;
+        ctx.shadowOffsetY = 0;
+        lines.forEach((line, i) => {
+          const y = cy + (i - (lines.length - 1) / 2) * lineHeight;
+          ctx.fillText(line, cx, y);
+        });
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 1-SAHNA (0.0s – 4.5s): TUNGI MEHNAT, YOG'OCH QUTI, NAFAS BUG'I VA HOOK
+      // =========================================================================
+      function drawScene1(ctx, t, localT) {
+        const p = clamp(localT / 4.5, 0, 1);
+
+        ctx.save();
+        const zoom = lerp(1.05, 1.0, p);
+        ctx.translate(W * 0.5, H * 0.58);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W * 0.5, -H * 0.58);
+
+        drawNightSky(ctx, t, 0.72);
+
+        const groundY = 1415;
+
+        // Orqa fondagi tungi ishxona/qurilish siluetlari
+        ctx.fillStyle = '#070f20';
+        ctx.fillRect(40, 820, 220, groundY - 820);
+        ctx.fillRect(820, 870, 230, groundY - 870);
+        ctx.strokeStyle = '#081224';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(860, groundY);
+        ctx.lineTo(860, 520);
+        ctx.lineTo(310, 555);
+        ctx.stroke();
+
+        // Tepadan tushayotgan ikki hajmli oltin projektor nuri
+        const lamps = [
+          { x: 250, y: 510, tx: 460 },
+          { x: 830, y: 530, tx: 590 },
+        ];
+        for (const lp of lamps) {
+          const beam = ctx.createLinearGradient(lp.x, lp.y, lp.tx, groundY + 40);
+          beam.addColorStop(0, 'rgba(246, 196, 101, 0.34)');
+          beam.addColorStop(0.58, 'rgba(246, 196, 101, 0.1)');
+          beam.addColorStop(1, 'rgba(246, 196, 101, 0)');
+          ctx.fillStyle = beam;
+          ctx.beginPath();
+          ctx.moveTo(lp.x - 16, lp.y);
+          ctx.lineTo(lp.x + 16, lp.y);
+          ctx.lineTo(lp.tx + 260, groundY + 40);
+          ctx.lineTo(lp.tx - 240, groundY + 40);
+          ctx.closePath();
+          ctx.fill();
+
+          const bulb = ctx.createRadialGradient(lp.x, lp.y, 2, lp.x, lp.y, 44);
+          bulb.addColorStop(0, 'rgba(255, 244, 210, 0.95)');
+          bulb.addColorStop(0.4, 'rgba(246, 196, 101, 0.35)');
+          bulb.addColorStop(1, 'rgba(246, 196, 101, 0)');
+          ctx.fillStyle = bulb;
+          ctx.beginPath();
+          ctx.arc(lp.x, lp.y, 44, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Yer
+        ctx.fillStyle = SILHOUETTE;
+        ctx.fillRect(-60, groundY, W + 120, H - groundY + 60);
+
+        // Nafis, tabiiy ota silueti: ikkala qo'li bilan yog'och quti ko'tarib yurmoqda
+        const fx = lerp(330, 565, easeInOutCubic(p));
+        const stride = Math.sin(t * 2.5);
+        const breath = Math.sin(t * 2.6) * 2.8;
+
+        drawFatherStanding(ctx, {
+          x: fx,
+          y: groundY + 4,
+          scale: 1.12,
+          facing: 1,
+          lean: 0.14,
+          headTilt: 0.18,
+          stride: stride * 0.72,
+          coatSway: 4 + Math.sin(t * 2.2) * 3,
+          armMode: 'crate',
+          rimColor: 'rgba(246, 196, 101, 0.62)',
+          rimMode: 'front',
+          breath,
+        });
+
+        // Sovuq tungi havoda ko'tariluvchi mayin nafas bug'i
+        drawBreathMist(ctx, fx + 54, groundY - 418 + breath, t, 1);
+
+        drawLuminousDust(ctx, t, 0.62, 0.72, 65);
+        ctx.restore();
+
+        // Kuchli Hook (0.0s – 2.2s) — yuqori-o'rta xavfsiz hududda
+        if (localT <= 2.25) {
+          const hIn = smoothstep(0.0, 0.35, localT);
+          const hOut = 1 - smoothstep(1.75, 2.2, localT);
+          const hAlpha = clamp(Math.max(0.22, hIn) * hOut, 0, 1);
+          drawSerifText(
+            ctx,
+            ['Otangiz uchun to‘xtab,', 'tinglang...'],
+            W * 0.5,
+            640,
+            70,
+            54,
+            hAlpha,
+            {
+              italic: false,
+              weight: '700',
+              color: '#fff6e0',
+              glowColor: 'rgba(246, 196, 101, 0.55)',
+              glowBlur: 22,
+            }
+          );
+        }
+      }
+
+      // =========================================================================
+      // 2-SAHNA (4.5s – 9.5s): KECHKI SHAHAR VITRINALARI YONIDA TO'XTAB O'TISH
+      // =========================================================================
+      function drawScene2(ctx, t, localT) {
+        const p = clamp(localT / 5.0, 0, 1);
+
+        ctx.save();
+        drawNightSky(ctx, t, 0.78);
+
+        const groundY = 1415;
+        const pan = -p * 110;
+
+        // Orqa shahar binolari
+        ctx.fillStyle = '#070f1f';
+        ctx.fillRect(-120 + pan * 0.5, 490, 1420, groundY - 490);
+
+        // Iliq yorug' do'kon vitrinalari
+        const shops = [
+          { x: 90,  w: 280, h: 350 },
+          { x: 430, w: 320, h: 370 },
+          { x: 810, w: 290, h: 345 },
+        ];
+
+        for (const sh of shops) {
+          const sx = sh.x + pan;
+          const sy = groundY - sh.h - 22;
+
+          const wg = ctx.createLinearGradient(sx, sy, sx, sy + sh.h);
+          wg.addColorStop(0, 'rgba(255, 224, 156, 0.65)');
+          wg.addColorStop(0.58, 'rgba(246, 180, 82, 0.3)');
+          wg.addColorStop(1, 'rgba(180, 110, 44, 0.14)');
+          ctx.fillStyle = wg;
+          ctx.beginPath();
+          ctx.roundRect(sx, sy, sh.w, sh.h, 10);
+          ctx.fill();
+
+          // Vitrina ichidagi nafis chiroq va javon soyasi
+          ctx.fillStyle = 'rgba(12, 10, 18, 0.42)';
+          ctx.fillRect(sx + sh.w * 0.5 - 2.5, sy, 5, 52);
+          ctx.beginPath();
+          ctx.arc(sx + sh.w * 0.5, sy + 58, 22, 0, Math.PI);
+          ctx.fill();
+
+          ctx.strokeStyle = SILHOUETTE;
+          ctx.lineWidth = 9;
+          ctx.strokeRect(sx, sy, sh.w, sh.h);
+
+          // Yo'lakka tushgan iliq nur
+          const spill = ctx.createRadialGradient(sx + sh.w * 0.5, groundY + 26, 12, sx + sh.w * 0.5, groundY + 26, 220);
+          spill.addColorStop(0, 'rgba(246, 196, 101, 0.24)');
+          spill.addColorStop(1, 'rgba(246, 196, 101, 0)');
+          ctx.fillStyle = spill;
+          ctx.fillRect(sx - 50, groundY, sh.w + 100, 150);
+        }
+
+        // Orqa fondagi yumshoq oltin bokeh doiralari
+        for (const b of BOKEH) {
+          const pulse = 0.8 + 0.2 * Math.sin(t * 1.4 + b.phase);
+          const bx = b.x + pan * 0.7;
+          const g = ctx.createRadialGradient(bx, b.y, 2, bx, b.y, b.r);
+          const col = b.warm ? '246, 196, 101' : '150, 192, 255';
+          g.addColorStop(0, `rgba(${col}, ${b.alpha * pulse})`);
+          g.addColorStop(1, `rgba(${col}, 0)`);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(bx, b.y, b.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = SILHOUETTE;
+        ctx.fillRect(0, groundY, W, H - groundY);
+
+        // OTA HARAKATI:
+        // 0.0 -> 0.38: sekin yurib keladi
+        // 0.38 -> 0.62: vitrina yonida bir lahza to'xtab qaraydi
+        // 0.62 -> 1.0: boshini biroz egib, hech narsa olmasdan oldinga yurib ketadi
+        let moveProg;
+        if (p < 0.38) moveProg = (p / 0.38) * 0.45;
+        else if (p < 0.62) moveProg = 0.45;
+        else moveProg = 0.45 + ((p - 0.62) / 0.38) * 0.55;
+
+        const isPaused = p >= 0.38 && p <= 0.62;
+        const fx = lerp(260, 740, easeInOutCubic(moveProg));
+        const stride = isPaused ? 0 : Math.sin(moveProg * Math.PI * 6) * 0.72;
+        const headTilt = isPaused
+          ? lerp(0.1, -0.06, Math.sin(((p - 0.38) / 0.24) * Math.PI))
+          : p > 0.62 ? 0.22 : 0.1;
+
+        drawFatherStanding(ctx, {
+          x: fx,
+          y: groundY + 4,
+          scale: 1.12,
+          facing: 1,
+          lean: p > 0.62 ? 0.09 : 0.05,
+          headTilt,
+          stride,
+          coatSway: 5 + Math.sin(t * 2.1) * 3,
+          armMode: 'pocket',
+          rimColor: 'rgba(246, 196, 101, 0.58)',
+          rimMode: 'front',
+          breath: Math.sin(t * 2.0) * 2,
+        });
+
+        drawLuminousDust(ctx, t, 0.44, 0.6, 48);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 3-SAHNA (9.5s – 14.5s): YOMG'IR, SHAMOL VA SINMAGAN QAD
+      // =========================================================================
+      function drawScene3(ctx, t, localT) {
+        const p = clamp(localT / 5.0, 0, 1);
+
+        ctx.save();
+        drawNightSky(ctx, t, 0.52);
+
+        const groundY = 1425;
+        drawVintageStreetlamp(ctx, 790, groundY, 760, t, 1.06);
+
+        ctx.fillStyle = SILHOUETTE;
+        ctx.fillRect(0, groundY, W, H - groundY);
+
+        // Ho'l yo'lakda fonar nuri aksi
+        const puddle = ctx.createRadialGradient(790, groundY + 38, 14, 790, groundY + 38, 290);
+        puddle.addColorStop(0, 'rgba(246, 196, 101, 0.26)');
+        puddle.addColorStop(1, 'rgba(246, 196, 101, 0)');
+        ctx.fillStyle = puddle;
+        ctx.fillRect(480, groundY, 600, 160);
+
+        // 0.0 -> 0.42: beliga qo'l qo'yib bir lahza to'xtaydi
+        // 0.42 -> 0.68: sekin qaddini tik rostlaydi
+        // 0.68 -> 1.0: shamolga qarshi dadil qadam tashlaydi
+        const straighten = easeInOutCubic(clamp((p - 0.38) / 0.3, 0, 1));
+        const walkPhase = clamp((p - 0.62) / 0.38, 0, 1);
+        const fx = lerp(430, 610, easeInOutCubic(walkPhase));
+        const stride = walkPhase > 0 ? Math.sin(walkPhase * Math.PI * 3.0) * 0.72 : 0;
+
+        drawFatherStanding(ctx, {
+          x: fx,
+          y: groundY + 4,
+          scale: 1.12,
+          facing: 1,
+          lean: lerp(0.16, 0.03, straighten),
+          headTilt: lerp(0.24, -0.02, straighten),
+          stride,
+          coatSway: 16 + Math.sin(t * 5.2) * 5,
+          armMode: 'backPain',
+          painAmount: 1 - straighten,
+          rimColor: 'rgba(246, 196, 101, 0.64)',
+          rimMode: 'front',
+          breath: Math.sin(t * 2.4) * 2.2,
+        });
+
+        // Qiya kumush yomg'ir tomchilari
+        ctx.lineCap = 'round';
+        for (const r of RAINDROPS) {
+          const ry = (r.y0 + r.speed * t) % (H + 140) - 70;
+          const rx = r.x - ry * 0.24;
+          const nearLamp = Math.hypot(rx - 790, ry - 900) < 350;
+          ctx.strokeStyle = nearLamp
+            ? `rgba(246, 212, 138, ${r.alpha * 1.15})`
+            : `rgba(176, 206, 242, ${r.alpha})`;
+          ctx.lineWidth = r.w;
+          ctx.beginPath();
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx - r.len * 0.24, ry + r.len);
+          ctx.stroke();
+        }
+
+        drawAutumnLeaves(ctx, t, 1.35, false, 0.84);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 4-SAHNA (14.5s – 19.5s): ESHIK KESAKISIDAN FARZANDIGA MEHR BILAN BOQISH
+      // =========================================================================
+      function drawScene4(ctx, t, localT) {
+        const p = clamp(localT / 5.0, 0, 1);
+
+        ctx.save();
+        const zoom = lerp(1.0, 1.05, p);
+        ctx.translate(W * 0.54, H * 0.54);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W * 0.54, -H * 0.54);
+
+        // Qorong'u yo'lak (old plan)
+        ctx.fillStyle = '#040711';
+        ctx.fillRect(0, 0, W, H);
+
+        // Yarim ochiq iliq xona eshigi
+        const doorX = 245, doorY = 390, doorW = 675, doorH = 1040;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(doorX, doorY, doorW, doorH);
+        ctx.clip();
+
+        // Xona ichidagi iliq qahrabo yog'du
+        const roomGrad = ctx.createRadialGradient(710, 960, 35, 660, 940, 620);
+        roomGrad.addColorStop(0, '#f6c465');
+        roomGrad.addColorStop(0.28, '#c27932');
+        roomGrad.addColorStop(0.66, '#36211c');
+        roomGrad.addColorStop(1, '#100d18');
+        ctx.fillStyle = roomGrad;
+        ctx.fillRect(doorX, doorY, doorW, doorH);
+
+        // Yozuv stoli va stol lampasi
+        const deskY = 1145;
+        ctx.fillStyle = SILHOUETTE;
+        ctx.fillRect(505, deskY, 395, 24);
+        ctx.fillRect(535, deskY + 24, 18, 265);
+        ctx.fillRect(855, deskY + 24, 18, 265);
+
+        // Lampa
+        ctx.fillRect(790, deskY - 12, 54, 12);
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = SILHOUETTE;
+        ctx.beginPath();
+        ctx.moveTo(817, deskY - 12);
+        ctx.lineTo(834, deskY - 124);
+        ctx.lineTo(768, deskY - 162);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(736, deskY - 140);
+        ctx.lineTo(784, deskY - 184);
+        ctx.lineTo(796, deskY - 160);
+        ctx.closePath();
+        ctx.fill();
+
+        // Ochiq kitob
+        ctx.fillStyle = '#faebd0';
+        ctx.beginPath();
+        ctx.moveTo(638, deskY);
+        ctx.quadraticCurveTo(692, deskY - 16, 746, deskY);
+        ctx.closePath();
+        ctx.fill();
+
+        // Dars qilayotgan farzand silueti (tabiiy profil)
+        const cBreath = Math.sin(t * 1.8) * 2.5;
+        ctx.fillStyle = SILHOUETTE;
+        ctx.fillRect(495, 1185, 108, 16);
+        ctx.fillRect(495, 1025, 16, 385);
+        ctx.fillRect(584, 1200, 15, 210);
+        ctx.beginPath();
+        ctx.moveTo(525, 1185);
+        ctx.bezierCurveTo(518, 1092, 542, 1022, 595, 1012 + cBreath);
+        ctx.bezierCurveTo(632, 1010 + cBreath, 648, 1058, 642, 1142);
+        ctx.lineTo(590, 1185);
+        ctx.closePath();
+        ctx.fill();
+        drawProfileHead(ctx, 630, 976 + cBreath, 0.82, 0.24, 1, 'rgba(255, 224, 152, 0.5)', 'front');
+        drawLimb(ctx, 608, 1058 + cBreath, 668 + Math.sin(t * 3.8) * 4, deskY - 8, 18, 12);
+
+        drawLuminousDust(ctx, t, 0.72, 0.42, 55);
+        ctx.restore();
+
+        // Eshik kesakisi
+        ctx.strokeStyle = SILHOUETTE;
+        ctx.lineWidth = 22;
+        ctx.strokeRect(doorX, doorY, doorW, doorH);
+
+        // OLD PLANDA: Eshik kesakisiga qo'lini qo'yib, mehr bilan qarab turgan OTA SILUETI
+        const fBreath = Math.sin(t * 1.25) * 2.5;
+        ctx.save();
+        ctx.fillStyle = SILHOUETTE;
+
+        // Ota tanasi va yelkasi
+        ctx.beginPath();
+        ctx.moveTo(45, H);
+        ctx.lineTo(68, 955);
+        ctx.bezierCurveTo(78, 815, 128, 754, 212, 760 + fBreath);
+        ctx.bezierCurveTo(268, 766 + fBreath, 294, 845, 282, 1035);
+        ctx.lineTo(262, H);
+        ctx.closePath();
+        ctx.fill();
+
+        // Eshik kesakisiga qo'yilgan qo'l
+        drawLimb(ctx, 225, 815 + fBreath, 245, 890, 34, 24);
+        ctx.fillStyle = SILHOUETTE;
+        ctx.beginPath();
+        ctx.ellipse(250, 895, 16, 12, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ota profil boshi (xona ichiga qarab)
+        drawProfileHead(ctx, 222, 682 + fBreath, 1.55, 0.14, 1, 'rgba(246, 196, 101, 0.62)', 'front');
+        ctx.restore();
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 5-SAHNA (19.5s – 24.0s): BIR TIZZADA O'TIRIB SOVG'A UZATISH
+      // =========================================================================
+      function drawScene5(ctx, t, localT) {
+        const p = clamp(localT / 4.5, 0, 1);
+
+        ctx.save();
+        drawNightSky(ctx, t, 0.88);
+        drawCrescentMoon(ctx, 215, 420, 0.7, 0.9);
+
+        const groundY = 1425;
+        drawVintageStreetlamp(ctx, 540, groundY, 790, t, 1.12);
+
+        ctx.fillStyle = SILHOUETTE;
+        ctx.fillRect(0, groundY, W, H - groundY);
+
+        const floorGlow = ctx.createRadialGradient(540, groundY + 34, 14, 540, groundY + 34, 340);
+        floorGlow.addColorStop(0, 'rgba(246, 196, 101, 0.3)');
+        floorGlow.addColorStop(1, 'rgba(246, 196, 101, 0)');
+        ctx.fillStyle = floorGlow;
+        ctx.fillRect(190, groundY, 700, 160);
+
+        // BIR TIZZADA O'TIRGAN OTA SILUETI (chapda — ikkala qo'li bilan sovg'a uzatmoqda)
+        ctx.save();
+        ctx.translate(390, groundY + 4);
+        ctx.fillStyle = SILHOUETTE;
+
+        // Orqa tizza yerda, old oyoq bukilgan
+        drawLimb(ctx, -12, -108, -32, -14, 34, 24);
+        drawLimb(ctx, -32, -14, -84, -8, 22, 17);
+        drawLimb(ctx, 10, -108, 66, -98, 34, 25);
+        drawLimb(ctx, 66, -98, 60, -8, 24, 18);
+
+        // Eski palto va gavda (bolasi tomon mehr bilan engashgan)
+        const breath = Math.sin(t * 2.0) * 2;
+        ctx.beginPath();
+        ctx.moveTo(-36, -104);
+        ctx.bezierCurveTo(-48, -182, -32, -252, 10, -276 + breath);
+        ctx.bezierCurveTo(42, -278 + breath, 54, -242 + breath, 42, -172);
+        ctx.lineTo(28, -96);
+        ctx.closePath();
+        ctx.fill();
+
+        // Ota profil boshi (bolasiga pastroqdan mehr bilan boqmoqda)
+        drawProfileHead(ctx, 24, -314 + breath, 1.05, 0.16, 1, 'rgba(246, 196, 101, 0.62)', 'front');
+
+        // Sovg'a qutisini ikkala qo'lida uzatayotgan qo'llar
+        const giftX = 112;
+        const giftY = -205 + breath;
+        drawLimb(ctx, 18, -246 + breath, 66, -198 + breath, 24, 19);
+        drawLimb(ctx, 66, -198 + breath, giftX + 6, giftY + 18, 18, 14);
+
+        // Chiroyli o'ralgan kichik sovg'a qutisi (oltin lenta yog'dusi bilan)
+        ctx.fillStyle = '#080c18';
+        ctx.beginPath();
+        ctx.roundRect(giftX, giftY - 14, 60, 52, 6);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(246, 196, 101, 0.85)';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(giftX + 30, giftY - 14);
+        ctx.lineTo(giftX + 30, giftY + 38);
+        ctx.moveTo(giftX, giftY + 12);
+        ctx.lineTo(giftX + 60, giftY + 12);
+        ctx.stroke();
+        // Lenta bantikchasi
+        ctx.beginPath();
+        ctx.ellipse(giftX + 22, giftY - 20, 10, 5, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(giftX + 38, giftY - 20, 10, 5, 0.35, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+
+        // QUCHOG'INI OCHIB YUGURIB KELAYOTGAN BOLA SILUETI (o'ngdan chapga)
+        const runP = easeOutCubic(clamp(p / 0.72, 0, 1));
+        const childX = lerp(850, 590, runP);
+        const runCycle = runP < 0.96 ? Math.sin(t * 11) : 0;
+        const hop = runP < 0.96 ? Math.abs(runCycle) * 10 : 0;
+
+        ctx.save();
+        ctx.translate(childX, groundY + 2 - hop);
+        ctx.scale(-1, 1); // chapga (otasi tomon) qarab
+        ctx.fillStyle = SILHOUETTE;
+
+        // Oyoqlar
+        drawLimb(ctx, -4, -96, -10 - runCycle * 22, -6, 18, 13);
+        drawLimb(ctx, 6, -96, 12 + runCycle * 22, -6, 18, 13);
+
+        // Bola gavdasi
+        ctx.beginPath();
+        ctx.moveTo(-18, -94);
+        ctx.bezierCurveTo(-24, -142, -16, -184, 6, -188);
+        ctx.bezierCurveTo(22, -186, 26, -146, 20, -94);
+        ctx.closePath();
+        ctx.fill();
+
+        // Quvonib oldinga cho'zilgan qo'llar
+        drawLimb(ctx, 6, -170, 58, -190, 15, 11);
+        drawLimb(ctx, 8, -162, 54, -170, 14, 10);
+
+        // Bola profil boshi
+        drawProfileHead(ctx, 8, -214, 0.72, -0.08, 1, 'rgba(246, 196, 101, 0.6)', 'front');
+        ctx.restore();
+
+        drawAutumnLeaves(ctx, t, 0.65, false, 0.78);
+        drawLuminousDust(ctx, t, 0.82, 1.0, 80);
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6-SAHNA (24.0s – 32.57s): @sadi.vsn TEPALIGI, OQARGAN SOCH NURI VA YAKUN
+      // =========================================================================
+      function drawScene6(ctx, t, localT) {
+        const p = clamp(localT / 8.57, 0, 1);
+
+        ctx.save();
+        // 29.0s dan boshlab sekin uzoqlashuvchi kinematografik kamera
+        const zoom = lerp(1.07, 0.97, easeOutCubic(p));
+        ctx.translate(W * 0.5, H * 0.58);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-W * 0.5, -H * 0.58);
+
+        drawNightSky(ctx, t, 1.0);
+        drawCrescentMoon(ctx, W * 0.5, 455, 0.9, 1.12);
+
+        const hillY = 1525;
+        drawVintageStreetlamp(ctx, 735, hillY + 25, 620, t, 1.12);
+
+        // Tepalik silueti
+        ctx.fillStyle = SILHOUETTE;
+        ctx.beginPath();
+        ctx.moveTo(-60, H + 60);
+        ctx.lineTo(-60, hillY + 85);
+        ctx.quadraticCurveTo(W * 0.5, hillY - 65, W + 60, hillY + 85);
+        ctx.lineTo(W + 60, H + 60);
+        ctx.closePath();
+        ctx.fill();
+
+        // Maysalar
+        ctx.strokeStyle = SILHOUETTE;
+        ctx.lineCap = 'round';
+        for (const g of GRASS_BLADES) {
+          const norm = (g.x - W * 0.5) / (W * 0.55);
+          const gy = hillY - 32 + norm * norm * 105;
+          const sway = Math.sin(t * 1.85 + g.phase) * 11 + 5;
+          ctx.lineWidth = g.width;
+          ctx.beginPath();
+          ctx.moveTo(g.x, gy + 16);
+          ctx.quadraticCurveTo(g.x + (g.lean + sway) * 0.5, gy - g.h * 0.5, g.x + g.lean + sway, gy - g.h);
+          ctx.stroke();
+        }
+
+        // KEKSA OTA SILUETI (tepalikda sokin ufqqa boqib turibdi; bosh tepasida kumush-oltin oy nuri)
+        drawFatherStanding(ctx, {
+          x: 425,
+          y: hillY - 16,
+          scale: 1.08,
+          facing: 1,
+          lean: 0.08,
+          headTilt: -0.02,
+          stride: 0,
+          coatSway: 7 + Math.sin(t * 1.8) * 3.5,
+          armMode: 'relaxed',
+          rimColor: 'rgba(232, 238, 250, 0.88)', // Oqargan sochlar ramzi — kumush-oltin oy nuri
+          rimMode: 'crown',
+          breath: Math.sin(t * 1.2) * 2.2,
+        });
+
+        // Yuqoriga suzib ko'tarilayotgan kuzgi barglar va oltin zarrachalar
+        drawAutumnLeaves(ctx, t, 0.42, true, 0.78);
+        drawLuminousDust(ctx, t, 0.92, 1.1, DUST_PARTICLES.length);
+
+        ctx.restore();
+      }
+
+      // Sahna dispetcheri
+      function renderSceneById(ctx, sceneId, t) {
+        const sc = SCENES[sceneId];
+        const localT = clamp(t - sc.start, 0, sc.end - sc.start);
+        ctx.save();
+        ctx.setTransform(renderW / W, 0, 0, renderH / H, 0, 0);
+        switch (sceneId) {
+          case 0: drawScene1(ctx, t, localT); break;
+          case 1: drawScene2(ctx, t, localT); break;
+          case 2: drawScene3(ctx, t, localT); break;
+          case 3: drawScene4(ctx, t, localT); break;
+          case 4: drawScene5(ctx, t, localT); break;
+          case 5: drawScene6(ctx, t, localT); break;
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // DOIMIY @sadi.vsn BRENDINGI (~48% shaffoflik) + YAKUNIY YIRIK IMZO (29.0s–32.57s)
+      // =========================================================================
+      function drawBrandSignature(ctx, t) {
+        ctx.save();
+        ctx.setTransform(renderW / W, 0, 0, renderH / H, 0, 0);
+
+        const handOff = 1 - smoothstep(28.5, 29.3, t);
+        const topAlpha = 0.48 * handOff;
+
+        if (topAlpha > 0.01) {
+          const bx = W * 0.5;
+          const by = 242;
+
+          // Kichik oltin hilol
+          ctx.save();
+          ctx.globalAlpha = topAlpha * 0.95;
+          const mSz = 28;
+          ctx.drawImage(moonSprite, bx - mSz * 0.5, by - 54, mSz, mSz);
+          ctx.restore();
+
+          // @sadi.vsn matni
+          ctx.save();
+          ctx.globalAlpha = topAlpha;
+          ctx.font = '600 32px Georgia, "Times New Roman", serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+
+          const label = '@sadi.vsn';
+          const spacing = 5;
+          const chars = label.split('');
+          const widths = chars.map((ch) => ctx.measureText(ch).width);
+          const totalW = widths.reduce((a, b) => a + b, 0) + spacing * (chars.length - 1);
+
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+          ctx.shadowBlur = 12;
+          ctx.shadowOffsetY = 3;
+          ctx.fillStyle = '#faebd0';
+
+          let cx = bx - totalW * 0.5;
+          for (let i = 0; i < chars.length; i++) {
+            ctx.fillText(chars[i], cx + widths[i] * 0.5, by);
+            cx += widths[i] + spacing;
+          }
+          ctx.restore();
+        }
+
+        // Yakuniy vokal qismida (29.0s – 32.57s) osmonda iliq porlovchi @sadi.vsn imzosi
+        if (t >= 28.8) {
+          const inP = easeOutCubic(clamp((t - 29.0) / 0.9, 0, 1));
+          const outP = 1 - smoothstep(31.4, 32.35, t);
+          const gAlpha = clamp(inP * outP, 0, 1);
+
+          if (gAlpha > 0.01) {
+            const gx = W * 0.5;
+            const gy = 790;
+            const sc = lerp(0.93, 1.03, clamp((t - 29.0) / 3.4, 0, 1));
+
+            ctx.save();
+            ctx.translate(gx, gy);
+            ctx.scale(sc, sc);
+
+            const halo = ctx.createRadialGradient(0, 0, 10, 0, 0, 280);
+            halo.addColorStop(0, `rgba(246, 196, 101, ${0.22 * gAlpha})`);
+            halo.addColorStop(1, 'rgba(246, 196, 101, 0)');
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(0, 0, 280, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.globalAlpha = gAlpha;
+            ctx.font = '600 66px Georgia, "Times New Roman", serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            const bigText = '@sadi.vsn';
+            const bigSpacing = 9;
+            const bChars = bigText.split('');
+            const bWidths = bChars.map((ch) => ctx.measureText(ch).width);
+            const bTotal = bWidths.reduce((a, b) => a + b, 0) + bigSpacing * (bChars.length - 1);
+
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+            ctx.shadowBlur = 20;
+            ctx.shadowOffsetY = 5;
+            ctx.fillStyle = '#faebd0';
+
+            let bx = -bTotal * 0.5;
+            for (let i = 0; i < bChars.length; i++) {
+              ctx.fillText(bChars[i], bx + bWidths[i] * 0.5, 0);
+              bx += bWidths[i] + bigSpacing;
+            }
+
+            // Yupqa oltin chiziq
+            const divW = lerp(40, 200, inP);
+            const dg = ctx.createLinearGradient(-divW, 52, divW, 52);
+            dg.addColorStop(0, 'rgba(246, 196, 101, 0)');
+            dg.addColorStop(0.5, `rgba(246, 196, 101, ${0.82 * gAlpha})`);
+            dg.addColorStop(1, 'rgba(246, 196, 101, 0)');
+            ctx.strokeStyle = dg;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(-divW, 52);
+            ctx.lineTo(divW, 52);
+            ctx.stroke();
+
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // SUBTITRLAR (y = 1540px — ~80% balandlik) VA PLYONKA VINETKASI
+      // =========================================================================
+      function drawAtmosphereFinish(ctx) {
+        ctx.save();
+        ctx.setTransform(renderW / W, 0, 0, renderH / H, 0, 0);
+
+        ctx.globalAlpha = 0.2;
+        ctx.drawImage(grainCanvas, 0, 0, W, H);
+        ctx.globalAlpha = 1;
+
+        const vig = ctx.createRadialGradient(
+          W * 0.5,
+          H * 0.48,
+          W * 0.34,
+          W * 0.5,
+          H * 0.5,
+          H * 0.68
+        );
+        vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        vig.addColorStop(0.72, 'rgba(0, 0, 0, 0.24)');
+        vig.addColorStop(1, 'rgba(0, 0, 0, 0.74)');
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.restore();
+      }
+
+      function drawSubtitles(ctx, t) {
+        ctx.save();
+        ctx.setTransform(renderW / W, 0, 0, renderH / H, 0, 0);
+
+        for (const sub of SUBTITLES) {
+          if (t >= sub.start && t <= sub.end) {
+            const fadeDur = Math.min(0.42, (sub.end - sub.start) * 0.2);
+            const fadeIn = smoothstep(sub.start, sub.start + fadeDur, t);
+            const fadeOut = 1 - smoothstep(sub.end - fadeDur, sub.end, t);
+            const alpha = clamp(fadeIn * fadeOut, 0, 1);
+            if (alpha <= 0.01) continue;
+
+            const driftY = lerp(14, 0, easeOutCubic(fadeIn));
+            const baseY = 1540 + driftY;
+
+            const bg = ctx.createRadialGradient(W * 0.5, baseY, 24, W * 0.5, baseY, 450);
+            bg.addColorStop(0, `rgba(4, 9, 22, ${0.42 * alpha})`);
+            bg.addColorStop(1, 'rgba(4, 9, 22, 0)');
+            ctx.fillStyle = bg;
+            ctx.fillRect(40, baseY - 140, W - 80, 280);
+
+            drawSerifText(ctx, sub.lines, W * 0.5, baseY, 66, 46, alpha, {
+              italic: true,
+              weight: '600',
+              color: '#faebd0',
+              glowColor: 'rgba(246, 196, 101, 0.34)',
+              glowBlur: 14,
+            });
+            break;
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // ASOSIY KADR KOMPOZITORI (0.6s CROSS-DISSOLVE + YAKUNIY FADE)
+      // =========================================================================
+      function renderFrame(t) {
+        t = clamp(t, 0, TOTAL_DURATION);
+
+        let activeIdx = SCENES.length - 1;
+        for (let i = 0; i < SCENES.length; i++) {
+          if (t >= SCENES[i].start && t < SCENES[i].end) {
+            activeIdx = i;
+            break;
+          }
+        }
+
+        const activeScene = SCENES[activeIdx];
+        const nextIdx = activeIdx + 1;
+
+        mainCtx.setTransform(1, 0, 0, 1, 0, 0);
+        mainCtx.fillStyle = '#000000';
+        mainCtx.fillRect(0, 0, renderW, renderH);
+
+        if (nextIdx < SCENES.length && t > activeScene.end - CROSSFADE_DUR) {
+          const blend = smoothstep(activeScene.end - CROSSFADE_DUR, activeScene.end, t);
+          renderSceneById(ctxA, activeIdx, t);
+          renderSceneById(ctxB, nextIdx, t);
+
+          mainCtx.globalAlpha = 1;
+          mainCtx.drawImage(offA, 0, 0);
+          mainCtx.globalAlpha = blend;
+          mainCtx.drawImage(offB, 0, 0);
+          mainCtx.globalAlpha = 1;
+        } else {
+          renderSceneById(ctxA, activeIdx, t);
+          mainCtx.drawImage(offA, 0, 0);
+        }
+
+        drawAtmosphereFinish(mainCtx);
+        drawBrandSignature(mainCtx, t);
+        drawSubtitles(mainCtx, t);
+
+        if (t > 31.4) {
+          const fadeEnd = smoothstep(31.4, TOTAL_DURATION, t);
+          mainCtx.setTransform(1, 0, 0, 1, 0, 0);
+          mainCtx.fillStyle = `rgba(0, 0, 0, ${fadeEnd})`;
+          mainCtx.fillRect(0, 0, renderW, renderH);
+        }
+      }
+
+      // =========================================================================
+      // RESPONSIV 9:16 O'LCHAM VA HIGH-DPI MASSHTABLASH
+      // =========================================================================
+      function resizeCanvas() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const ratio = 9 / 16;
+
+        let cssW, cssH;
+        if (vw / vh > ratio) {
+          cssH = vh;
+          cssW = vh * ratio;
+        } else {
+          cssW = vw;
+          cssH = vw / ratio;
+        }
+
+        mainCanvas.style.width = `${Math.floor(cssW)}px`;
+        mainCanvas.style.height = `${Math.floor(cssH)}px`;
+
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const backingW = clamp(Math.round(cssW * dpr), 540, 1440);
+        const backingH = Math.round(backingW * (16 / 9));
+
+        if (renderW !== backingW || renderH !== backingH) {
+          renderW = backingW;
+          renderH = backingH;
+          mainCanvas.width = renderW;
+          mainCanvas.height = renderH;
+          offA.width = renderW;
+          offA.height = renderH;
+          offB.width = renderW;
+          offB.height = renderH;
+        }
+
+        const previewTime = state.isPlaying || state.isEnded ? state.time : 0.7;
+        renderFrame(previewTime);
+      }
+
+      // =========================================================================
+      // AUDIO YUKLASH (./audio.mp4 -> ./audio.mp3 ZAXIRA) VA IJRO BOSHQARUVI
+      // =========================================================================
+      function initAudioSource() {
+        audioTrack.src = './audio.mp4';
+        audioTrack.load();
+      }
+
+      audioTrack.addEventListener('canplay', () => {
+        state.audioReady = true;
+      });
+
+      audioTrack.addEventListener('error', () => {
+        if (!state.audioFallbackTried) {
+          state.audioFallbackTried = true;
+          audioTrack.src = './audio.mp3';
+          audioTrack.load();
+        } else {
+          state.audioReady = false;
+          state.audioActive = false;
+        }
+      });
+
+      function setOverlayState(mode) {
+        if (mode === 'hidden') {
+          overlayBtn.classList.add('is-hidden');
+        } else {
+          overlayBtn.classList.remove('is-hidden');
+          if (mode === 'replay') {
+            iconPlay.classList.add('hidden');
+            iconReplay.classList.remove('hidden');
+            overlayBtn.setAttribute('aria-label', 'Qayta ijro etish');
+          } else {
+            iconReplay.classList.add('hidden');
+            iconPlay.classList.remove('hidden');
+            overlayBtn.setAttribute('aria-label', 'Ijro etish');
+          }
+        }
+      }
+
+      async function startPlayback() {
+        if (state.isEnded || state.time >= TOTAL_DURATION - 0.05) {
+          state.time = 0;
+          state.isEnded = false;
+          try {
+            audioTrack.currentTime = 0;
+          } catch (_) {}
+        }
+
+        state.isPlaying = true;
+        state.lastTs = performance.now();
+        setOverlayState('hidden');
+
+        try {
+          if (Math.abs((audioTrack.currentTime || 0) - state.time) > 0.12) {
+            audioTrack.currentTime = state.time;
+          }
+          const p = audioTrack.play();
+          if (p && typeof p.then === 'function') {
+            await p;
+          }
+          state.audioActive = true;
+        } catch (_) {
+          state.audioActive = false;
+        }
+      }
+
+      function pausePlayback() {
+        state.isPlaying = false;
+        try {
+          if (!audioTrack.paused) audioTrack.pause();
+        } catch (_) {}
+        setOverlayState('play');
+      }
+
+      function togglePlayback() {
+        if (state.isPlaying) pausePlayback();
+        else startPlayback();
+      }
+
+      function animationLoop(now) {
+        if (state.isPlaying) {
+          if (
+            state.audioActive &&
+            audioTrack.readyState >= 2 &&
+            !audioTrack.paused &&
+            !audioTrack.ended &&
+            !Number.isNaN(audioTrack.currentTime)
+          ) {
+            state.time = audioTrack.currentTime;
+          } else {
+            const dt = Math.min(0.08, Math.max(0, (now - state.lastTs) / 1000));
+            state.time += dt;
+          }
+          state.lastTs = now;
+
+          if (state.time >= TOTAL_DURATION) {
+            state.time = TOTAL_DURATION;
+            state.isPlaying = false;
+            state.isEnded = true;
+            try {
+              if (!audioTrack.paused) audioTrack.pause();
+            } catch (_) {}
+            renderFrame(TOTAL_DURATION);
+            setOverlayState('replay');
+          } else {
+            renderFrame(state.time);
+          }
+        } else {
+          state.lastTs = now;
+        }
+
+        requestAnimationFrame(animationLoop);
+      }
+
+      overlayBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        startPlayback();
+      });
+
+      mainCanvas.addEventListener('click', () => {
+        togglePlayback();
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+
+      window.addEventListener('load', () => {
+        initAudioSource();
+        resizeCanvas();
+        setOverlayState('play');
+        requestAnimationFrame(animationLoop);
+      });
+    })();
+  </script>
+</body>
+</html>
